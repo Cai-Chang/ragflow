@@ -40,6 +40,7 @@ func TestRequestBodyLimitMiddleware(t *testing.T) {
 	engine.POST("/api/v1/agents/:canvas_id/upload", readBody)
 	engine.POST("/api/v1/chat/audio/transcription", readBody)
 	engine.POST("/api/v1/documents/upload", readBody)
+	engine.POST("/api/v1/workspace/documents/upload", readBody)
 	engine.POST("/api/v1/datasets/:dataset_id/documents", readBody)
 	engine.POST(agentWebhookRoute, readBody)
 
@@ -119,6 +120,7 @@ func TestRequestBodyLimitMiddleware(t *testing.T) {
 			"/api/v1/agents/a1/upload",
 			"/api/v1/chat/audio/transcription",
 			"/api/v1/documents/upload",
+			"/api/v1/workspace/documents/upload",
 			"/api/v1/datasets/d1/documents",
 		}
 		for _, path := range paths {

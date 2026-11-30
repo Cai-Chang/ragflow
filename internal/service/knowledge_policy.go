@@ -6,10 +6,10 @@ import (
 )
 
 const enterpriseNoEvidence = "当前知识库中没有找到足够的证据。请补充关键词、制度编号或适用范围。"
-const enterpriseGreeting = "你好！我是企业知识助手，可以帮你查询制度、总结资料或比较文档版本。你想了解什么？"
+const EnterpriseGreeting = "你好！我是企业知识助手，可以帮你查询制度、总结资料或比较文档版本。你想了解什么？"
 
-// knowledgeGreeting only matches a whole greeting, preserving mixed business questions.
-func knowledgeGreeting(query string) bool {
+// KnowledgeGreeting only matches a whole greeting, preserving mixed business questions.
+func KnowledgeGreeting(query string) bool {
 	text := strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || strings.ContainsRune("，。！？、,.!?~～", r) {
 			return -1

@@ -51,6 +51,7 @@ func isMultipartUploadRequest(c *gin.Context) bool {
 		"/api/v1/agents/:canvas_id/upload",
 		"/api/v1/chat/audio/transcription",
 		"/api/v1/documents/upload",
+		"/api/v1/workspace/documents/upload",
 		"/api/v1/datasets/:dataset_id/documents":
 		return true
 	default:

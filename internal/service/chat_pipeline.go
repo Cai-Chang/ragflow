@@ -250,8 +250,8 @@ func (s *ChatPipelineService) AsyncChat(
 	knowledgeOnly, _ := chat.PromptConfig["knowledge_only"].(bool)
 	if knowledgeOnly {
 		question, _ := NormalizeOpenAIMessageContent(lastMsg["content"])
-		if knowledgeGreeting(question) {
-			return knowledgePolicyReply(enterpriseGreeting), nil
+		if KnowledgeGreeting(question) {
+			return knowledgePolicyReply(EnterpriseGreeting), nil
 		}
 	}
 

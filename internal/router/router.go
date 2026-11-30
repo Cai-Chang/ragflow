@@ -147,6 +147,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 
 	// Log all HTTP requests.
 	engine.Use(common.GinLogger())
+	handler.RegisterWorkspaceRoutes(engine, r.documentHandler, r.datasetsHandler, r.chunkHandler)
 
 	// Health check
 	engine.GET("/health", r.systemHandler.Health)

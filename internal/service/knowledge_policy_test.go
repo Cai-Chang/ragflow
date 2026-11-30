@@ -9,12 +9,12 @@ import (
 
 func TestKnowledgeGreetingPreservesBusinessRequests(t *testing.T) {
 	for _, query := range []string{"你好", " 您好！ ", "HELLO!", "早上好"} {
-		if !knowledgeGreeting(query) {
+		if !KnowledgeGreeting(query) {
 			t.Errorf("expected greeting for %q", query)
 		}
 	}
 	for _, query := range []string{"你好，海光7291有多少线程？", "hello，请总结文档", "", "比较新旧版本"} {
-		if knowledgeGreeting(query) {
+		if KnowledgeGreeting(query) {
 			t.Errorf("business query was treated as greeting: %q", query)
 		}
 	}
@@ -54,7 +54,7 @@ func TestKnowledgePolicyRunsThroughChatEntryWithoutModelDependencies(t *testing.
 		query string
 		want  string
 	}{
-		{"你好！", enterpriseGreeting},
+		{"你好！", EnterpriseGreeting},
 		{"你好，请问报销要求是什么？", enterpriseNoEvidence},
 	} {
 		pipeline := &ChatPipelineService{}
