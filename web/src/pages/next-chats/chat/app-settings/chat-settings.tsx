@@ -86,6 +86,7 @@ export function ChatSettings({ hasSingleChatBox }: ChatSettingsProps) {
       description: '',
       dataset_ids: [],
       prompt_config: {
+        knowledge_only: false,
         quote: true,
         keyword: false,
         tts: false,

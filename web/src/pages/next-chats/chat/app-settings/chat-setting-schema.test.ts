@@ -35,6 +35,16 @@ function parseSettings(
 }
 
 describe('buildChatSettingFormSchema', () => {
+  it.each([true, false])(
+    'preserves knowledge-only mode %p when saving',
+    (enabled) => {
+      const result = parseSettings({ knowledge_only: enabled });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.prompt_config.knowledge_only).toBe(enabled);
+      }
+    },
+  );
   it('rejects a blank system prompt', () => {
     const result = parseSettings({ system: '' });
     expect(result.success).toBe(false);

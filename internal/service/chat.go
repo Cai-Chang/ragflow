@@ -1049,6 +1049,11 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 }
 
 func validatePromptConfigParameters(promptConfig map[string]interface{}) error {
+	if value, present := promptConfig["knowledge_only"]; present {
+		if _, valid := value.(bool); !valid {
+			return errors.New("`prompt_config.knowledge_only` should be a boolean")
+		}
+	}
 	for _, field := range []string{"empty_response", "prologue", "system"} {
 		if value, exists := promptConfig[field]; exists {
 			if _, ok := value.(string); !ok {

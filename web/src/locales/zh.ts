@@ -982,6 +982,9 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       delete: '删除',
     },
     chat: {
+      knowledgeOnly: '仅基于知识库回答',
+      knowledgeOnlyTip:
+        '纯问候直接回复。业务问题使用所选知识库，证据不足时给出补充信息提示。此模式使用知识库检索流程，并关闭联网搜索和工具调用。',
       chatSupport: '聊天支持',
       replyInstantly: '我们通常会即时回复',
       typeYourMessage: '输入消息...',

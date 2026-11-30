@@ -23,6 +23,7 @@ export const useCreateChatDialog = () => {
       description: '',
       dataset_ids: [],
       prompt_config: {
+        knowledge_only: true,
         empty_response: '',
         prologue: t('chat.setAnOpenerInitial'),
         quote: true,

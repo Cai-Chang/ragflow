@@ -367,3 +367,7 @@ RAGFlow 只有通过开源协作才能蓬勃发展。秉持这一精神，我们
 <p align="center">
   <img alt="RAGFlow assistant QR code" src="https://github.com/infiniflow/ragflow/assets/7248/bccf284f-46f2-4445-9809-8f1030fb7585" width=50% height=50%>
 </p>
+
+# Enterprise Knowledge Agent 二次开发
+
+企业知识助手开发分支基于 RAGFlow v1.0.0。源码变更范围、验证方式及迁移状态见 [开发记录](./ENTERPRISE_DEVELOPMENT.md)。

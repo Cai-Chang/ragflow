@@ -1088,6 +1088,9 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       delete: 'Delete',
     },
     chat: {
+      knowledgeOnly: 'Answer from datasets only',
+      knowledgeOnlyTip:
+        'Reply directly to greetings. Retrieve business answers from the selected datasets and ask for more details when evidence is missing. This mode uses dataset retrieval and disables web search and tool calls.',
       chatSupport: 'Chat Support',
       replyInstantly: 'We typically reply instantly',
       typeYourMessage: 'Type your message...',

@@ -33,6 +33,7 @@ export interface IAgenticRagSettings {
 }
 
 export interface PromptConfig {
+  knowledge_only?: boolean;
   empty_response: string;
   parameters: Parameter[];
   prologue: string;

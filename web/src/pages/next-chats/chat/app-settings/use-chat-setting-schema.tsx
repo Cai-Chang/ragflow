@@ -22,6 +22,7 @@ import { chatPromptKbIssues } from './validate-chat-prompt';
 // available in the settings form at the same time.
 export function buildChatSettingFormSchema(t: (key: string) => string) {
   const promptConfigSchema = z.object({
+    knowledge_only: z.boolean().optional(),
     quote: z.boolean(),
     keyword: z.boolean(),
     tts: z.boolean(),

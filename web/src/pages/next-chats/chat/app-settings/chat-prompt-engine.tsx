@@ -153,6 +153,11 @@ export function ChatPromptEngine({
               label={t('chat.multiTurn')}
               tooltip={t('chat.multiTurnTip')}
             ></SwitchFormField>
+            <SwitchFormField
+              name={prefixName(prefix, 'prompt_config.knowledge_only')}
+              label={t('chat.knowledgeOnly')}
+              tooltip={t('chat.knowledgeOnlyTip')}
+            />
             <DynamicVariableForm
               name={prefixName(prefix, 'prompt_config.parameters')}
             ></DynamicVariableForm>
