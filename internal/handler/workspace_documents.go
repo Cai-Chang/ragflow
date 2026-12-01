@@ -106,7 +106,15 @@ func (h *workspaceHandler) createLibrary(c *gin.Context) {
 	}
 	mode := 1
 	parser := "general"
-	created, _, err := h.dataset.datasetsService.CreateDataset(h.ownerContext(c), &service.CreateDatasetRequest{Name: req.Name, ParseType: &mode, ParserID: &parser})
+	cfg, err := h.configuration(c)
+	if workspaceFail(c, err) {
+		return
+	}
+	var embedding *string
+	if cfg.EmbeddingModel != "" {
+		embedding = &cfg.EmbeddingModel
+	}
+	created, _, err := h.dataset.datasetsService.CreateDataset(h.ownerContext(c), &service.CreateDatasetRequest{Name: req.Name, ParseType: &mode, ParserID: &parser, EmbeddingModel: embedding})
 	if workspaceFail(c, err) {
 		return
 	}
@@ -434,15 +442,15 @@ func (h *workspaceHandler) upload(c *gin.Context) {
 			return err
 		}
 		version.VersionNo = latest.VersionNo + 1
-		return tx.Create(&version).Error
+		if err := tx.Create(&version).Error; err != nil {
+			return err
+		}
+		task := h.newTask("ingest", d, version, "")
+		return tx.Create(&task).Error
 	})
 	if err != nil {
 		_ = h.doc.documentService.DeleteDocument(h.ownerContext(c), id)
 		workspaceFail(c, err)
-		return
-	}
-	_, err = h.doc.documentService.Ingest(h.ownerContext(c), &document.IngestDocumentRequest{DocIDs: []string{id}, Run: "1"})
-	if workspaceFail(c, err) {
 		return
 	}
 	h.audit(c, h.actor(c), "version.upload", id)
@@ -461,8 +469,8 @@ func (h *workspaceHandler) reindex(c *gin.Context) {
 		workspaceError(c, 409, "没有可重新入库的版本")
 		return
 	}
-	_, err = h.doc.documentService.Ingest(h.ownerContext(c), &document.IngestDocumentRequest{DocIDs: []string{rows[0].ID}, Run: "1"})
-	if workspaceFail(c, err) {
+	task := h.newTask("ingest", d, rows[0], "rebuild")
+	if workspaceFail(c, h.db(c).Create(&task).Error) {
 		return
 	}
 	h.audit(c, h.actor(c), "version.reindex", rows[0].ID)
@@ -473,7 +481,36 @@ func (h *workspaceHandler) deleteDocument(c *gin.Context) {
 	if workspaceFail(c, err) {
 		return
 	}
-	if workspaceFail(c, h.db(c).Model(&d).Update("deleted", true).Error) {
+	config, err := h.configuration(c)
+	if workspaceFail(c, err) {
+		return
+	}
+	err = h.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted = ?", d.ID, false).First(&d).Error; err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if err := tx.Model(&d).Updates(map[string]any{"deleted": true, "purged": false, "deleted_at": now}).Error; err != nil {
+			return err
+		}
+		var versions []ws.Version
+		if err := tx.Where("document_id = ?", d.ID).Find(&versions).Error; err != nil {
+			return err
+		}
+		for _, v := range versions {
+			payload, err := h.purgeSnapshot(tx, d, v)
+			if err != nil {
+				return err
+			}
+			task := h.newTask("purge", d, v, payload)
+			task.AvailableAt = now.Add(time.Duration(config.RetentionDays) * 24 * time.Hour)
+			if err = tx.Create(&task).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if workspaceFail(c, err) {
 		return
 	}
 	h.audit(c, h.actor(c), "document.remove", d.ID)

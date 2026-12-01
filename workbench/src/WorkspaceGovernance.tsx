@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, InputNumber, Select, Space, Table, Tabs, message } from "antd";
+import { Button, Form, Input, InputNumber, Select, Space, Table, Tabs, message } from "antd";
 import { api, json } from "./api";
 import { IntentReview } from "./IntentReview";
+import { TaskGovernance } from "./TaskGovernance";
+import { ModelConfiguration } from "./ModelConfiguration";
+import { EvaluationManagement } from "./EvaluationManagement";
 
 type Entity = {
   id: string;
@@ -79,6 +82,8 @@ export function Governance() {
       <Tabs
         items={[
           { key: "intent", label: "意图路由与样本", children: <IntentReview /> },
+          { key: "tasks", label: "文档与任务治理", children: <TaskGovernance /> },
+          { key: "evaluation", label: "评估与人工复核", children: <EvaluationManagement /> },
           {
             key: "departments",
             label: "部门与角色",
@@ -395,11 +400,7 @@ export function Governance() {
                     <p>服务 {status.backend}</p>
                   </>
                 )}
-                <Alert
-                  type="info"
-                  showIcon
-                  message="已接入五层意图路由、上下文改写、部门授权和版本管理。模型置信度仍需用业务样本校准，评估集和旧系统数据迁移尚未完成。"
-                />
+                <ModelConfiguration />
               </>
             ),
           },

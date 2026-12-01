@@ -160,7 +160,16 @@ func (h *workspaceHandler) messages(c *gin.Context) {
 			answer = "原回答的资料访问权限已变更，当前无法查看。"
 			cites = []ws.Citation{}
 		}
-		out = append(out, gin.H{"id": row.ID, "question": row.Question, "answer": answer, "citations": cites})
+		var validation *workspaceValidation
+		var analysis any
+		if answer == row.Answer {
+			_ = json.Unmarshal([]byte(row.Validation), &validation)
+			if validation != nil && len(cites) == 0 {
+				validation.Claims = []workspaceVerdict{}
+			}
+			_ = json.Unmarshal([]byte(row.Analysis), &analysis)
+		}
+		out = append(out, gin.H{"id": row.ID, "question": row.Question, "answer": answer, "citations": cites, "validation": validation, "analysis": analysis})
 	}
 	c.JSON(200, out)
 }
@@ -257,10 +266,14 @@ func (h *workspaceHandler) retrieve(c *gin.Context, query string, targets []work
 			kbIDs = append(kbIDs, t.Document.LibraryID)
 		}
 	}
-	size := 10
-	threshold := 0.25
+	config, err := h.configuration(c)
+	if err != nil {
+		return nil, err
+	}
+	size := config.TopK
+	threshold := config.Similarity
 	compiled := false
-	response, err := h.dataset.searchDatasetsService.SearchDatasets(h.ownerContext(c), &service.SearchDatasetsRequest{DatasetIDs: kbIDs, DocumentIDs: ids, Question: query, PageSize: &size, SimilarityThreshold: &threshold, IncludeCompiledChunks: &compiled})
+	response, err := h.dataset.searchDatasetsService.SearchDatasets(h.ownerContext(c), &service.SearchDatasetsRequest{DatasetIDs: kbIDs, DocumentIDs: ids, Question: query, PageSize: &size, SimilarityThreshold: &threshold, VectorSimilarityWeight: &config.VectorWeight, RerankCandidatesCount: &config.Candidates, RerankID: &config.RerankModel, IncludeCompiledChunks: &compiled})
 	if err != nil {
 		return nil, err
 	}
@@ -406,12 +419,13 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 		return h.compare(c, targets)
 	}
 	req.Query = route.Decision.Query
+	if route.Decision.Intent == "summarize" {
+		return h.summarizeFull(c, req, targets)
+	}
 	var cites []ws.Citation
 	var err error
 	partial := false
-	if route.Decision.Intent == "summarize" {
-		cites, partial, err = h.analysisEvidence(c, targets)
-	} else {
+	{
 		cites, err = h.retrieve(c, req.Query, targets)
 		if err == nil && route.RetrievalMode == "enumerate" && len(cites) > 0 {
 			documents := map[string]bool{}
@@ -447,20 +461,15 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	if partial {
 		messages = append(messages, model.Message{Role: "system", Content: "资料超过单次分析范围，本次仅提供抽取的完整片段。请明确回答是片段概览或片段内清单，不得声称完成全文总结或完整产品清单。不要推断未提供的内容。"})
 	}
-	if route.Decision.Intent == "summarize" {
-		messages = append(messages, model.Message{Role: "system", Content: "总结控制在600个汉字以内，按主题提炼关键事实，覆盖有证据的主要文档类型；不要逐行复述价格表或型号表。操作或部署手册必须概括主要实施路线及核心工具/框架，不要仅用部署数量等统计替代主要操作内容。区分已提供的事实、建议与缺失信息，保留必要引用。"})
-	}
+
 	messages = append(messages, model.Message{Role: "system", Content: "表格逐行核对型号、列名、数值及单位。不得把相邻型号的参数串列。原文未标单位时保留原文说明，不补造单位。总结时分清原文事实、建议及未提供的信息。"})
 	messages = append(messages, model.Message{Role: "user", Content: req.Query})
-	chat, err := service.NewModelFactory().NewDefaultChatModel(h.ownerContext(c))
+	chat, err := h.chatModel(c)
 	if err != nil {
 		return "", nil, err
 	}
 	temperature := 0.0
 	maxTokens := 2048
-	if route.Decision.Intent == "summarize" {
-		maxTokens = 4096
-	}
 	thinking := false
 	var answer string
 	var ids []int
@@ -493,7 +502,7 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	if partial {
 		answer = "本次仅分析可容纳的资料片段，以下不代表完整文档或全部型号。\n\n" + answer
 	}
-	return answer, selected, nil
+	return h.validateAndRepair(c, req.Query, answer, selected)
 }
 func workspaceEvent(c *gin.Context, name string, data any) error {
 	bytes, err := json.Marshal(data)
@@ -522,11 +531,12 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 		return
 	}
 	id := common.GenerateToken()
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Minute)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	h.runs.Store(id, workspaceRun{UserID: h.actor(c).ID, Cancel: cancel})
 	defer h.runs.Delete(id)
+	c.Set("workspace_stream", req.Stream)
 	if req.Stream {
 		_ = httpClearWorkspaceDeadline(c)
 		c.Header("Content-Type", "text/event-stream")
@@ -561,7 +571,15 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 	}
 	encoded, _ := json.Marshal(cites)
 	encodedRoute, _ := json.Marshal(route)
-	row := ws.Message{ID: id, ConversationID: req.ConversationID, Question: req.Query, Answer: answer, Evidence: string(encoded), Routing: string(encodedRoute), CreatedAt: time.Now().UTC()}
+	validation, _ := c.Get("workspace_validation")
+	if report, ok := validation.(workspaceValidation); ok && len(cites) == 0 {
+		report.Claims = []workspaceVerdict{}
+		validation = report
+	}
+	analysis, _ := c.Get("workspace_analysis")
+	encodedValidation, _ := json.Marshal(validation)
+	encodedAnalysis, _ := json.Marshal(analysis)
+	row := ws.Message{ID: id, ConversationID: req.ConversationID, Question: req.Query, Answer: answer, Evidence: string(encoded), Routing: string(encodedRoute), Validation: string(encodedValidation), Analysis: string(encodedAnalysis), CreatedAt: time.Now().UTC()}
 	if err = h.db(c).Create(&row).Error; err != nil {
 		if req.Stream {
 			_ = workspaceEvent(c, "error", gin.H{"message": "保存回答失败"})
@@ -573,11 +591,13 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 	h.audit(c, h.actor(c), "chat.answer", id)
 	if req.Stream {
 		_ = workspaceEvent(c, "routing", route)
+		_ = workspaceEvent(c, "validation", validation)
+		_ = workspaceEvent(c, "analysis", analysis)
 		_ = workspaceEvent(c, "citations", cites)
 		_ = workspaceEvent(c, "token", gin.H{"text": answer})
 		_ = workspaceEvent(c, "message_end", gin.H{"id": id})
 	} else {
-		c.JSON(200, gin.H{"id": id, "question": req.Query, "answer": answer, "citations": cites, "routing": route})
+		c.JSON(200, gin.H{"id": id, "question": req.Query, "answer": answer, "citations": cites, "routing": route, "validation": validation, "analysis": analysis})
 	}
 }
 func httpClearWorkspaceDeadline(c *gin.Context) error { clearResponseWriteDeadline(c); return nil }

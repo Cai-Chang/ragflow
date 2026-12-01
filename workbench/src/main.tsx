@@ -41,7 +41,27 @@ type Citation = {
   content: string;
   historical?: boolean;
 };
-type Turn = { id: string; question: string; answer: string; citations: Citation[] };
+type Validation = {
+  status: string;
+  claims?: { id: number; verdict: string; text?: string; reason: string }[];
+};
+type Coverage = {
+  documents: number;
+  chunks: number;
+  segments: number;
+  batches: number;
+  processed: number;
+  cache_hits: number;
+  complete: boolean;
+};
+type Turn = {
+  id: string;
+  question: string;
+  answer: string;
+  citations: Citation[];
+  validation?: Validation;
+  analysis?: Coverage;
+};
 type Doc = {
   id: string;
   filename: string;
@@ -433,6 +453,12 @@ function ChatPanel({
               previous.map((turn) => (turn.id === currentId ? { ...turn, citations: data } : turn)),
             );
           }
+          if (kind === "validation" || kind === "analysis") {
+            const currentId = id;
+            setTurns((previous) =>
+              previous.map((turn) => (turn.id === currentId ? { ...turn, [kind]: data } : turn)),
+            );
+          }
           if (kind === "error") throw new Error(data.message);
         },
       );
@@ -502,6 +528,34 @@ function ChatPanel({
               <div className="answer-body">
                 <strong>知识助手</strong>
                 <div className="answer-text">{turn.answer || status || "正在处理"}</div>
+                {turn.analysis && (
+                  <p className="answer-analysis">
+                    全文处理：{turn.analysis.documents}份文档、{turn.analysis.chunks}个切片；已完成
+                    {turn.analysis.processed}/{turn.analysis.batches}批，复用
+                    {turn.analysis.cache_hits}批。
+                    {turn.analysis.complete ? "全部批次已处理。" : "处理尚未完成。"}
+                  </p>
+                )}
+                {turn.validation && (
+                  <details className="answer-validation">
+                    <summary>
+                      证据语义复核：
+                      {(
+                        {
+                          passed: "通过",
+                          rejected: "未通过，已拦截无依据回答",
+                          disabled: "未启用",
+                        } as Record<string, string>
+                      )[turn.validation.status] || turn.validation.status}
+                      （模型辅助复核）
+                    </summary>
+                    {turn.validation.claims?.map((claim) => (
+                      <p key={claim.id}>
+                        {claim.text} — {claim.verdict}：{claim.reason}
+                      </p>
+                    ))}
+                  </details>
+                )}
                 {!!turn.citations.length && (
                   <div className="sources">
                     <span>来源引用</span>

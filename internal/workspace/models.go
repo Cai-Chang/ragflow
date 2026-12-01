@@ -79,11 +79,14 @@ type Grant struct {
 func (Grant) TableName() string { return "eka_workspace_grant" }
 
 type Document struct {
-	ID             string `gorm:"primaryKey;size:32" json:"id"`
-	LibraryID      string `gorm:"size:32;index" json:"kb_id"`
-	Filename       string `gorm:"size:255" json:"filename"`
-	Classification int    `json:"classification"`
-	Deleted        bool   `json:"-"`
+	ID             string     `gorm:"primaryKey;size:32" json:"id"`
+	LibraryID      string     `gorm:"size:32;index" json:"kb_id"`
+	Filename       string     `gorm:"size:255" json:"filename"`
+	Classification int        `json:"classification"`
+	Deleted        bool       `json:"-"`
+	PurgeStarted   bool       `json:"purge_started"`
+	Purged         bool       `json:"purged"`
+	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
 }
 
 func (Document) TableName() string { return "eka_workspace_document" }
@@ -135,6 +138,8 @@ type Message struct {
 	Answer         string    `gorm:"type:longtext" json:"answer"`
 	Evidence       string    `gorm:"type:longtext" json:"-"`
 	Routing        string    `gorm:"type:longtext" json:"-"`
+	Analysis       string    `gorm:"type:longtext" json:"-"`
+	Validation     string    `gorm:"type:longtext" json:"-"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
@@ -171,5 +176,5 @@ type Feedback struct {
 func (Feedback) TableName() string { return "eka_workspace_feedback" }
 
 func Models() []any {
-	return []any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}, &IntentReview{}, &OIDCIdentity{}}
+	return append([]any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}, &IntentReview{}, &OIDCIdentity{}}, GovernanceModels()...)
 }

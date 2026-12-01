@@ -9,13 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	model "ragflow/internal/entity/models"
-	"ragflow/internal/service"
 	ws "ragflow/internal/workspace"
 )
 
@@ -103,7 +101,7 @@ func (h *workspaceHandler) authorizedIntentHistory(c *gin.Context, conversation 
 	return history, nil
 }
 func (h *workspaceHandler) intentJSON(c *gin.Context, ctx context.Context, prompt string, input, output any) error {
-	chat, err := service.NewModelFactory().NewDefaultChatModel(h.ownerContext(c))
+	chat, err := h.chatModel(c)
 	if err != nil {
 		return err
 	}
@@ -158,18 +156,14 @@ func workspaceIntentHTTP(ctx context.Context, stage, query string) (ws.IntentCan
 }
 func (h *workspaceHandler) routeQuestion(c *gin.Context, req workspaceQuestion, targets []workspaceTarget) (ws.Routing, error) {
 	router := ws.DefaultIntentRouter()
-	for _, item := range []struct {
-		key    string
-		target *float64
-	}{{"EKA_WORKSPACE_INTENT_EMBEDDING_THRESHOLD", &router.EmbeddingThreshold}, {"EKA_WORKSPACE_INTENT_SETFIT_THRESHOLD", &router.SetFitThreshold}, {"EKA_WORKSPACE_INTENT_MARGIN", &router.Margin}, {"EKA_WORKSPACE_INTENT_LLM_THRESHOLD", &router.LLMThreshold}} {
-		if value := os.Getenv(item.key); value != "" {
-			parsed, err := strconv.ParseFloat(value, 64)
-			if err != nil {
-				return ws.Routing{}, errors.New("意图路由阈值配置不正确")
-			}
-			*item.target = parsed
-		}
+	config, err := h.configuration(c)
+	if err != nil {
+		return ws.Routing{}, err
 	}
+	router.EmbeddingThreshold = config.EmbeddingThreshold
+	router.SetFitThreshold = config.SetFitThreshold
+	router.Margin = config.IntentMargin
+	router.LLMThreshold = config.LLMThreshold
 	history, err := h.authorizedIntentHistory(c, req.ConversationID, targets)
 	if err != nil {
 		return ws.Routing{}, err
