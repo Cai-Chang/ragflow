@@ -20,6 +20,7 @@ import { api, download, json, pdfPreview, setToken, stream, token } from "./api"
 import "./style.css";
 import { Governance } from "./WorkspaceGovernance";
 import { DocumentRules } from "./DocumentRules";
+import { deleteConversationBatch } from "./conversationBatch";
 
 type User = {
   id: string;
@@ -1697,6 +1698,9 @@ function Workspace({
   const [active, setActive] = useState<string>();
   const [renaming, setRenaming] = useState<Conversation>();
   const [chatKey, setChatKey] = useState(0);
+  const [managingHistory, setManagingHistory] = useState(false);
+  const [selectedConversations, setSelectedConversations] = useState<Set<string>>(new Set());
+  const [deletingConversations, setDeletingConversations] = useState(false);
   const [toast, holder] = message.useMessage();
   const display = { chat: "员工工作台", library: "知识库", admin: "系统管理" };
   const notify = (err: unknown) => toast.error(failure(err));
@@ -1707,6 +1711,52 @@ function Workspace({
     void refreshLibraries();
     void refreshConversations();
   }, []);
+  useEffect(() => {
+    const visible = new Set(conversations.map((item) => item.id));
+    setSelectedConversations((previous) => new Set([...previous].filter((id) => visible.has(id))));
+  }, [conversations]);
+  const selectedCount = conversations.filter((item) => selectedConversations.has(item.id)).length;
+  const allSelected = conversations.length > 0 && selectedCount === conversations.length;
+  const selectConversation = (id: string) => {
+    setSelectedConversations((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  async function deleteSelectedConversations() {
+    const ids = conversations
+      .filter((item) => selectedConversations.has(item.id))
+      .map((item) => item.id);
+    if (!ids.length || deletingConversations) return;
+    setDeletingConversations(true);
+    try {
+      const { deleted, failed } = await deleteConversationBatch(ids, (id) =>
+        api("/conversations/" + id, json("DELETE")),
+      );
+      setConversations((previous) => previous.filter((item) => !deleted.has(item.id)));
+      setSelectedConversations(failed);
+      if (active && deleted.has(active)) {
+        setActive(undefined);
+        setChatKey((value) => value + 1);
+      }
+      if (renaming && deleted.has(renaming.id)) setRenaming(undefined);
+      if (deleted.size === ids.length) {
+        setManagingHistory(false);
+        toast.success(`已删除${deleted.size}个会话`);
+      } else {
+        toast.warning(
+          `已删除${deleted.size}个会话，${ids.length - deleted.size}个删除失败，请重试`,
+        );
+      }
+      await refreshConversations();
+    } catch (error) {
+      notify(error);
+    } finally {
+      setDeletingConversations(false);
+    }
+  }
   const start = () => {
     setView("chat");
     setActive(undefined);
@@ -1755,22 +1805,99 @@ function Workspace({
           ))}
         </nav>
         <div className="history">
-          <button className="new-chat" onClick={start}>
-            <Icon name="plus" size={17} />
-            新建对话
-          </button>
-          <span className="group-label">最近对话</span>
-          {!conversations.length && <p>暂无对话</p>}
-          {conversations.map((item) => (
-            <button
-              key={item.id}
-              title={item.title}
-              className={active === item.id && view === "chat" ? "selected" : ""}
-              onClick={() => showConversation(item.id)}
-            >
-              {item.title}
+          <div className="history-controls">
+            <button className="new-chat" onClick={start} disabled={deletingConversations}>
+              <Icon name="plus" size={17} />
+              新建对话
             </button>
-          ))}
+            <div className="history-heading">
+              <span className="group-label">最近对话</span>
+              {conversations.length > 0 && (
+                <button
+                  className="history-manage"
+                  disabled={deletingConversations}
+                  onClick={() => {
+                    setManagingHistory(!managingHistory);
+                    setSelectedConversations(new Set());
+                  }}
+                >
+                  {managingHistory ? "取消" : "批量管理"}
+                </button>
+              )}
+            </div>
+            {managingHistory && (
+              <div className="history-batch">
+                <div className="history-selection">
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前会话列表"
+                      checked={allSelected}
+                      ref={(node) => {
+                        if (node) node.indeterminate = selectedCount > 0 && !allSelected;
+                      }}
+                      disabled={deletingConversations || conversations.length === 0}
+                      onChange={(event) =>
+                        setSelectedConversations(
+                          event.target.checked
+                            ? new Set(conversations.map((item) => item.id))
+                            : new Set(),
+                        )
+                      }
+                    />
+                    全选当前列表
+                  </label>
+                  <span aria-live="polite">
+                    {selectedCount}/{conversations.length}
+                  </span>
+                </div>
+                <Popconfirm
+                  title={`删除选中的${selectedCount}个会话？`}
+                  description="会话内容及反馈将一并删除，删除后无法恢复。"
+                  okText="确认删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  disabled={selectedCount === 0 || deletingConversations}
+                  onConfirm={deleteSelectedConversations}
+                >
+                  <button
+                    className="history-delete"
+                    disabled={selectedCount === 0 || deletingConversations}
+                  >
+                    {deletingConversations ? "正在删除…" : `删除所选（${selectedCount}）`}
+                  </button>
+                </Popconfirm>
+              </div>
+            )}
+          </div>
+          {!conversations.length && <p>暂无对话</p>}
+          {conversations.map((item) =>
+            managingHistory ? (
+              <label
+                key={item.id}
+                className={`conversation-choice${selectedConversations.has(item.id) ? " checked" : ""}`}
+                title={item.title}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`选择会话：${item.title}`}
+                  checked={selectedConversations.has(item.id)}
+                  disabled={deletingConversations}
+                  onChange={() => selectConversation(item.id)}
+                />
+                <span>{item.title}</span>
+              </label>
+            ) : (
+              <button
+                key={item.id}
+                title={item.title}
+                className={`conversation-link${active === item.id && view === "chat" ? " selected" : ""}`}
+                onClick={() => showConversation(item.id)}
+              >
+                {item.title}
+              </button>
+            ),
+          )}
         </div>
         <div className="profile">
           <span className="avatar">{[...user.username][0]?.toUpperCase()}</span>
