@@ -257,7 +257,7 @@ func (h *workspaceHandler) retrieve(c *gin.Context, query string, targets []work
 			kbIDs = append(kbIDs, t.Document.LibraryID)
 		}
 	}
-	size := 8
+	size := 10
 	threshold := 0.25
 	compiled := false
 	response, err := h.dataset.searchDatasetsService.SearchDatasets(h.ownerContext(c), &service.SearchDatasetsRequest{DatasetIDs: kbIDs, DocumentIDs: ids, Question: query, PageSize: &size, SimilarityThreshold: &threshold, IncludeCompiledChunks: &compiled})
@@ -330,6 +330,40 @@ func (h *workspaceHandler) fullEvidence(c *gin.Context, targets []workspaceTarge
 	}
 	return out, nil
 }
+
+// analysisEvidence pages all authorized sources, then packs whole chunks fairly.
+// Unlike version comparison, summaries may use an explicitly disclosed sample.
+func (h *workspaceHandler) analysisEvidence(c *gin.Context, targets []workspaceTarget) ([]ws.Citation, bool, error) {
+	groups := [][]ws.Citation{}
+	partial := false
+	for _, target := range targets {
+		group := []ws.Citation{}
+		page, size := 1, 100
+		for {
+			data, err := h.chunk.chunkService.List(h.ownerContext(c), &service.ListChunksRequest{DatasetID: target.Document.LibraryID, DocID: target.Version.ID, Page: &page, Size: &size})
+			if err != nil {
+				return nil, false, err
+			}
+			for _, chunk := range data.Chunks {
+				group = append(group, h.makeCitation(c, target.Document, target.Version, chunk))
+			}
+			if int64(page*size) >= data.Total {
+				break
+			}
+			if page >= 5 {
+				partial = true
+				break
+			}
+			page++
+		}
+		groups = append(groups, group)
+	}
+	out, packed := ws.PackEvidence(groups, 32000)
+	if !h.evidenceAllowed(c, out) {
+		return nil, false, ws.ErrDenied
+	}
+	return out, partial || packed, nil
+}
 func (h *workspaceHandler) compare(c *gin.Context, targets []workspaceTarget) (string, []ws.Citation, error) {
 	cites, err := h.fullEvidence(c, targets)
 	if err != nil {
@@ -374,8 +408,9 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	req.Query = route.Decision.Query
 	var cites []ws.Citation
 	var err error
+	partial := false
 	if route.Decision.Intent == "summarize" {
-		cites, err = h.fullEvidence(c, targets)
+		cites, partial, err = h.analysisEvidence(c, targets)
 	} else {
 		cites, err = h.retrieve(c, req.Query, targets)
 		if err == nil && route.RetrievalMode == "enumerate" && len(cites) > 0 {
@@ -389,7 +424,7 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 					expanded = append(expanded, target)
 				}
 			}
-			cites, err = h.fullEvidence(c, expanded)
+			cites, partial, err = h.analysisEvidence(c, expanded)
 		}
 	}
 	if err != nil {
@@ -409,6 +444,13 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	if route.RetrievalMode == "enumerate" {
 		messages = append(messages, model.Message{Role: "system", Content: "当前任务为型号枚举。按本次独立问题列出证据中能确认的各个型号，逐项作答，不得用单个型号的参数替代型号清单。说明清单仅覆盖当前授权资料，不宣称覆盖未提供的产品。"})
 	}
+	if partial {
+		messages = append(messages, model.Message{Role: "system", Content: "资料超过单次分析范围，本次仅提供抽取的完整片段。请明确回答是片段概览或片段内清单，不得声称完成全文总结或完整产品清单。不要推断未提供的内容。"})
+	}
+	if route.Decision.Intent == "summarize" {
+		messages = append(messages, model.Message{Role: "system", Content: "总结控制在600个汉字以内，按主题提炼关键事实，覆盖有证据的主要文档类型；不要逐行复述价格表或型号表。操作或部署手册必须概括主要实施路线及核心工具/框架，不要仅用部署数量等统计替代主要操作内容。区分已提供的事实、建议与缺失信息，保留必要引用。"})
+	}
+	messages = append(messages, model.Message{Role: "system", Content: "表格逐行核对型号、列名、数值及单位。不得把相邻型号的参数串列。原文未标单位时保留原文说明，不补造单位。总结时分清原文事实、建议及未提供的信息。"})
 	messages = append(messages, model.Message{Role: "user", Content: req.Query})
 	chat, err := service.NewModelFactory().NewDefaultChatModel(h.ownerContext(c))
 	if err != nil {
@@ -416,36 +458,40 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	}
 	temperature := 0.0
 	maxTokens := 2048
+	if route.Decision.Intent == "summarize" {
+		maxTokens = 4096
+	}
 	thinking := false
-	response, err := chat.ChatWithMessages(h.ownerContext(c), messages, &model.ChatConfig{Temperature: &temperature, MaxTokens: &maxTokens, Thinking: &thinking}, nil)
+	var answer string
+	var ids []int
+	for attempt := 0; attempt < 2; attempt++ {
+		response, callErr := chat.ChatWithMessages(h.ownerContext(c), messages, &model.ChatConfig{Temperature: &temperature, MaxTokens: &maxTokens, Thinking: &thinking}, nil)
+		if callErr != nil {
+			return "", nil, errors.New("模型服务暂不可用，请稍后再试")
+		}
+		if response.Answer == nil {
+			return "", nil, errors.New("模型未返回答案")
+		}
+		var sufficient bool
+		answer, ids, sufficient, err = ws.ParseGeneratedAnswer(*response.Answer, len(cites))
+		if err == nil {
+			if !sufficient {
+				return workspaceNoEvidence, []ws.Citation{}, nil
+			}
+			break
+		}
+		common.Warn(fmt.Sprintf("workspace answer validation failed: %s; answer_bytes=%d evidence_count=%d attempt=%d", err.Error(), len(*response.Answer), len(cites), attempt+1))
+		messages = append(messages, model.Message{Role: "system", Content: "上次响应未通过JSON或引用校验。请仅输出完整JSON对象，字段严格为 sufficient(布尔值)、answer(字符串)、sources(证据编号整数数组)。编号不得超过已提供证据范围。证据不足时返回 {\"sufficient\":false,\"answer\":\"\",\"sources\":[]}。"})
+	}
 	if err != nil {
-		return "", nil, errors.New("模型服务暂不可用，请稍后再试")
-	}
-	if response.Answer == nil {
-		return "", nil, errors.New("模型未返回答案")
-	}
-	text := strings.TrimSpace(*response.Answer)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
-	text = strings.TrimSuffix(text, "```")
-	var result struct {
-		Sufficient *bool  `json:"sufficient"`
-		Answer     string `json:"answer"`
-		Sources    []int  `json:"sources"`
-	}
-	if err = json.Unmarshal([]byte(text), &result); err != nil || result.Sufficient == nil {
-		return "", nil, errors.New("模型答案未通过结构校验，请重试")
-	}
-	if !*result.Sufficient {
-		return workspaceNoEvidence, []ws.Citation{}, nil
-	}
-	answer, ids, err := ws.ValidateAnswer(result.Answer, result.Sources, len(cites))
-	if err != nil {
-		return "", nil, err
+		return "", nil, errors.New("模型答案连续未通过结构或引用校验，请重试")
 	}
 	selected := make([]ws.Citation, 0, len(ids))
 	for _, id := range ids {
 		selected = append(selected, cites[id-1])
+	}
+	if partial {
+		answer = "本次仅分析可容纳的资料片段，以下不代表完整文档或全部型号。\n\n" + answer
 	}
 	return answer, selected, nil
 }

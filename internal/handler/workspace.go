@@ -32,6 +32,7 @@ type workspaceHandler struct {
 	runs          sync.Map
 	loginMu       sync.Mutex
 	loginAttempts map[string][]time.Time
+	oidc          *workspaceOIDC
 }
 
 func RegisterWorkspaceRoutes(engine *gin.Engine, doc *DocumentHandler, dataset *DatasetsHandler, chunk *ChunkHandler) {
@@ -47,6 +48,11 @@ func RegisterWorkspaceRoutes(engine *gin.Engine, doc *DocumentHandler, dataset *
 		panic(err)
 	}
 	h := &workspaceHandler{org: owner.ID, doc: doc, dataset: dataset, chunk: chunk, loginAttempts: map[string][]time.Time{}}
+	var oidcErr error
+	h.oidc, oidcErr = newWorkspaceOIDC()
+	if oidcErr != nil {
+		panic(oidcErr)
+	}
 	var count int64
 	if err := dao.DB.Model(&ws.User{}).Where("org_id = ?", owner.ID).Count(&count).Error; err != nil {
 		panic(err)
@@ -68,7 +74,7 @@ func RegisterWorkspaceRoutes(engine *gin.Engine, doc *DocumentHandler, dataset *
 		panic(err)
 	}
 	g := engine.Group("/api/v1/workspace")
-	g.GET("/auth/config", func(c *gin.Context) { c.JSON(200, gin.H{"mode": "local", "backend": "ragflow"}) })
+	g.GET("/auth/config", h.authConfig)
 	g.POST("/auth/login", h.login)
 	g.Use(h.authenticate)
 	g.GET("/auth/me", func(c *gin.Context) { c.JSON(200, h.actor(c)) })
@@ -114,6 +120,7 @@ func RegisterWorkspaceRoutes(engine *gin.Engine, doc *DocumentHandler, dataset *
 	admin.PUT("/users/:user/roles", h.userRoles)
 	admin.PUT("/users/:user/base-role", h.userBaseRole)
 	admin.PUT("/users/:user/clearance", h.userClearance)
+	admin.PUT("/users/:user/oidc", h.bindOIDC)
 	admin.GET("/departments", h.departments)
 	admin.POST("/departments", h.departments)
 	admin.PATCH("/departments/:department", h.departments)
@@ -175,9 +182,26 @@ func (h *workspaceHandler) authenticate(c *gin.Context) {
 		return
 	}
 	var session ws.Session
-	if h.db(c).Where("hash = ? AND expires_at > ?", hashToken(parts[1]), time.Now()).First(&session).Error != nil {
-		workspaceError(c, 401, "登录已过期")
-		return
+	sessionErr := gorm.ErrRecordNotFound
+	if h.oidc == nil || os.Getenv("EKA_WORKSPACE_OIDC_LOCAL_LOGIN") == "1" {
+		sessionErr = h.db(c).Where("hash = ? AND expires_at > ?", hashToken(parts[1]), time.Now()).First(&session).Error
+	}
+	if sessionErr != nil {
+		if h.oidc == nil {
+			workspaceError(c, 401, "登录已过期")
+			return
+		}
+		subject, err := h.oidc.subject(c.Request.Context(), parts[1])
+		if err != nil {
+			workspaceError(c, 401, "企业登录校验失败")
+			return
+		}
+		var identity ws.OIDCIdentity
+		if h.db(c).Where("org_id = ? AND issuer = ? AND subject = ?", h.org, h.oidc.issuer, subject).First(&identity).Error != nil {
+			workspaceError(c, 401, "企业账号尚未绑定，请联系管理员")
+			return
+		}
+		session.UserID = identity.UserID
 	}
 	var user ws.User
 	if h.db(c).Where("id = ? AND org_id = ? AND active = ?", session.UserID, h.org, true).First(&user).Error != nil {
@@ -189,6 +213,10 @@ func (h *workspaceHandler) authenticate(c *gin.Context) {
 	c.Next()
 }
 func (h *workspaceHandler) login(c *gin.Context) {
+	if h.oidc != nil && os.Getenv("EKA_WORKSPACE_OIDC_LOCAL_LOGIN") != "1" {
+		workspaceError(c, 403, "请通过企业身份服务登录")
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -218,9 +246,17 @@ func (h *workspaceHandler) login(c *gin.Context) {
 		return
 	}
 	var user ws.User
-	if h.db(c).Where("org_id = ? AND username = ? AND active = ?", h.org, req.Username, true).First(&user).Error != nil || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
+	loadErr := h.db(c).Where("org_id = ? AND username = ? AND active = ?", h.org, req.Username, true).First(&user).Error
+	valid, upgrade := ws.VerifyPassword(req.Password, user.Password)
+	if loadErr != nil || !valid {
 		workspaceError(c, 401, "用户名或密码不正确")
 		return
+	}
+	if upgrade {
+		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if workspaceFail(c, err) || workspaceFail(c, h.db(c).Model(&user).Update("password", string(hash)).Error) {
+			return
+		}
 	}
 	h.loginMu.Lock()
 	delete(h.loginAttempts, ip)

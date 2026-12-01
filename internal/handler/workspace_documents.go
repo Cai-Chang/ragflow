@@ -590,6 +590,27 @@ func textField(data map[string]any, keys ...string) string {
 	return ""
 }
 func (h *workspaceHandler) citation(c *gin.Context) {
+	if strings.HasPrefix(c.Param("citation"), "migration:") {
+		var rows []ws.Message
+		err := h.db(c).Table("eka_workspace_message AS m").Select("m.*").Joins("JOIN eka_workspace_conversation AS v ON v.id = m.conversation_id").Where("v.user_id = ? AND m.evidence LIKE ?", h.actor(c).ID, "%"+c.Param("citation")+"%").Limit(1).Find(&rows).Error
+		if workspaceFail(c, err) {
+			return
+		}
+		for _, row := range rows {
+			var cites []ws.Citation
+			if json.Unmarshal([]byte(row.Evidence), &cites) != nil || !h.evidenceAllowed(c, cites) {
+				break
+			}
+			for _, cite := range cites {
+				if cite.ChunkID == c.Param("citation") {
+					c.JSON(200, cite)
+					return
+				}
+			}
+		}
+		workspaceError(c, 403, "历史引用不可访问")
+		return
+	}
 	parts := strings.SplitN(c.Param("citation"), ".", 2)
 	if len(parts) != 2 {
 		workspaceError(c, 400, "引用ID不正确")

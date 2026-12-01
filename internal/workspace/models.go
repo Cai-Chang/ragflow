@@ -22,6 +22,16 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
+type OIDCIdentity struct {
+	ID      string `gorm:"primaryKey;size:32" json:"id"`
+	OrgID   string `gorm:"size:32;uniqueIndex:idx_ws_oidc" json:"-"`
+	Issuer  string `gorm:"size:255;uniqueIndex:idx_ws_oidc" json:"issuer"`
+	Subject string `gorm:"size:255;uniqueIndex:idx_ws_oidc" json:"subject"`
+	UserID  string `gorm:"size:32;index" json:"user_id"`
+}
+
+func (OIDCIdentity) TableName() string { return "eka_workspace_oidc_identity" }
+
 func (Session) TableName() string { return "eka_workspace_session" }
 
 type Department struct {
@@ -161,5 +171,5 @@ type Feedback struct {
 func (Feedback) TableName() string { return "eka_workspace_feedback" }
 
 func Models() []any {
-	return []any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}, &IntentReview{}}
+	return []any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}, &IntentReview{}, &OIDCIdentity{}}
 }

@@ -248,6 +248,25 @@ export function Governance() {
                   </Form.Item>
                   <Button htmlType="submit">保存许可等级</Button>
                 </Form>
+                <Form
+                  name="user-oidc"
+                  className="config-form"
+                  layout="vertical"
+                  onFinish={({ user_id, ...value }) =>
+                    save("/admin/users/" + user_id + "/oidc", value, "PUT").catch(fail)
+                  }
+                >
+                  <Form.Item name="user_id" label="绑定企业账号的用户" rules={[{ required: true }]}>
+                    <Select options={options(users)} />
+                  </Form.Item>
+                  <Form.Item name="issuer" label="企业身份服务 Issuer" rules={[{ required: true }]}>
+                    <Input placeholder="https://sso.example.com/realms/company" maxLength={255} />
+                  </Form.Item>
+                  <Form.Item name="subject" label="企业账号 Subject" rules={[{ required: true }]}>
+                    <Input maxLength={255} />
+                  </Form.Item>
+                  <Button htmlType="submit">绑定企业身份</Button>
+                </Form>
                 <Table
                   rowKey="id"
                   size="small"
