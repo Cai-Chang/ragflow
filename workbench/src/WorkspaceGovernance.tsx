@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Table, Tabs, message } from "antd";
 import { api, json } from "./api";
+import { IntentReview } from "./IntentReview";
 
 type Entity = {
   id: string;
@@ -77,6 +78,7 @@ export function Governance() {
       </Space>
       <Tabs
         items={[
+          { key: "intent", label: "意图路由与样本", children: <IntentReview /> },
           {
             key: "departments",
             label: "部门与角色",
@@ -377,7 +379,7 @@ export function Governance() {
                 <Alert
                   type="info"
                   showIcon
-                  message="已接入部门授权、文档访问规则、版本管理和问答。五层意图路由、评估集及旧系统数据迁移尚未完成。"
+                  message="已接入五层意图路由、上下文改写、部门授权和版本管理。模型置信度仍需用业务样本校准，评估集和旧系统数据迁移尚未完成。"
                 />
               </>
             ),

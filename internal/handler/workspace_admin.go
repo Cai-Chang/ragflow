@@ -410,5 +410,5 @@ func (h *workspaceHandler) status(c *gin.Context) {
 	if embErr == nil && emb != nil {
 		embedding = emb.Name
 	}
-	c.JSON(200, gin.H{"model": gin.H{"enabled": err == nil, "name": name, "key_configured": err == nil}, "embedding": embedding, "backend": "RAGFlow Go", "limitations": []string{"五层意图路由和评估管理尚未迁入"}})
+	c.JSON(200, gin.H{"model": gin.H{"enabled": err == nil, "name": name, "key_configured": err == nil}, "embedding": embedding, "backend": "RAGFlow Go", "limitations": []string{"意图分类仍需业务样本校准，评估管理尚未迁入"}})
 }

@@ -124,10 +124,20 @@ type Message struct {
 	Question       string    `gorm:"type:text" json:"question"`
 	Answer         string    `gorm:"type:longtext" json:"answer"`
 	Evidence       string    `gorm:"type:longtext" json:"-"`
+	Routing        string    `gorm:"type:longtext" json:"-"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
 func (Message) TableName() string { return "eka_workspace_message" }
+
+type IntentReview struct {
+	MessageID  string    `gorm:"primaryKey;size:32" json:"message_id"`
+	ReviewerID string    `gorm:"size:32" json:"reviewer_id"`
+	Intent     string    `gorm:"size:32" json:"intent"`
+	ReviewedAt time.Time `json:"reviewed_at"`
+}
+
+func (IntentReview) TableName() string { return "eka_workspace_intent_review" }
 
 type Audit struct {
 	ID         string    `gorm:"primaryKey;size:32" json:"id"`
@@ -151,5 +161,5 @@ type Feedback struct {
 func (Feedback) TableName() string { return "eka_workspace_feedback" }
 
 func Models() []any {
-	return []any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}}
+	return []any{&User{}, &Session{}, &Department{}, &Role{}, &UserRole{}, &Library{}, &Grant{}, &Document{}, &Version{}, &Rule{}, &Conversation{}, &Message{}, &Audit{}, &Feedback{}, &IntentReview{}}
 }

@@ -123,3 +123,56 @@ func TestWorkspaceDepartmentUpdatePersistsAndRejectsCycle(t *testing.T) {
 		t.Fatalf("department update: %#v, %v", d, err)
 	}
 }
+
+func TestWorkspaceIntentHistoryExcludesOtherScopeRevokedAndInheritedSources(t *testing.T) {
+	h := setupWorkspaceHandler(t)
+	u := ws.User{ID: "employee", OrgID: "org", Username: "reader", Role: "employee", Active: true}
+	for _, value := range []any{&u, &ws.Library{ID: "kb-a", OrgID: "org"}, &ws.Library{ID: "kb-b", OrgID: "org"}, &ws.Document{ID: "doc-a", LibraryID: "kb-a"}, &ws.Document{ID: "doc-b", LibraryID: "kb-b"}, &ws.Version{ID: "va", DocumentID: "doc-a", VersionNo: 1}, &ws.Version{ID: "vb", DocumentID: "doc-b", VersionNo: 1}, &ws.Grant{LibraryID: "kb-a", SubjectType: "user", SubjectID: u.ID, Permission: "read"}, &ws.Grant{LibraryID: "kb-b", SubjectType: "user", SubjectID: u.ID, Permission: "read"}} {
+		if err := dao.DB.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, item := range []struct {
+		id, doc, version, query string
+		contextVersions         []string
+	}{{"a", "doc-a", "va", "海光7285参数", nil}, {"b", "doc-b", "vb", "另一份文档7291参数", nil}, {"inherited", "doc-b", "vb", "涉及其他库历史的追问", []string{"va"}}} {
+		cites, _ := json.Marshal([]ws.Citation{{DocumentID: item.doc, VersionID: item.version, Content: "private"}})
+		route, _ := json.Marshal(ws.Routing{Decision: ws.IntentDecision{Intent: "question", Query: item.query, Confidence: 1}, ContextVersions: item.contextVersions})
+		if err := dao.DB.Create(&ws.Message{ID: item.id, ConversationID: "conv", Question: item.query, Answer: "answer", Evidence: string(cites), Routing: string(route), CreatedAt: time.Now().Add(time.Duration(i) * time.Second)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	c.Set("workspace_user", u)
+	targets := []workspaceTarget{{Document: ws.Document{ID: "doc-b", LibraryID: "kb-b"}, Version: ws.Version{ID: "vb"}}}
+	history, err := h.authorizedIntentHistory(c, "conv", targets)
+	if err != nil || len(history) != 0 {
+		t.Fatalf("must not resume an older topic through a foreign context: %#v %v", history, err)
+	}
+	if err := dao.DB.Where("id = ?", "inherited").Delete(&ws.Message{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	history, err = h.authorizedIntentHistory(c, "conv", targets)
+	if err != nil || len(history) != 1 || history[0].Query != "另一份文档7291参数" {
+		t.Fatalf("scope not respected: %#v %v", history, err)
+	}
+	emptyRoute, _ := json.Marshal(ws.Routing{Decision: ws.IntentDecision{Intent: "question", Query: "国内住宿标准", Confidence: 1}, ContextMode: "independent"})
+	if err := dao.DB.Create(&ws.Message{ID: "empty-topic", ConversationID: "conv", Question: "国内住宿标准", Evidence: "[]", Routing: string(emptyRoute), CreatedAt: time.Now().Add(20 * time.Second)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	history, err = h.authorizedIntentHistory(c, "conv", targets)
+	if err != nil || len(history) != 0 {
+		t.Fatalf("unanswered new topic reused an older object: %#v %v", history, err)
+	}
+	if err := dao.DB.Where("id = ?", "empty-topic").Delete(&ws.Message{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dao.DB.Where("library_id = ?", "kb-b").Delete(&ws.Grant{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	history, err = h.authorizedIntentHistory(c, "conv", targets)
+	if err != nil || len(history) != 0 {
+		t.Fatalf("revoked history leaked: %#v %v", history, err)
+	}
+}

@@ -120,6 +120,9 @@ func RegisterWorkspaceRoutes(engine *gin.Engine, doc *DocumentHandler, dataset *
 	admin.GET("/roles", h.roles)
 	admin.POST("/roles", h.roles)
 	admin.GET("/status", h.status)
+	admin.GET("/intent-decisions", h.intentDecisions)
+	admin.PUT("/intent-decisions/:message/review", h.reviewIntent)
+	admin.GET("/intent-training-data", h.intentTrainingData)
 	g.GET("/admin/audit-logs", h.auditLogs)
 }
 
