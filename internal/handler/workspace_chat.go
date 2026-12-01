@@ -553,8 +553,11 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 	h.runs.Store(id, workspaceRun{UserID: h.actor(c).ID, Cancel: cancel})
 	defer h.runs.Delete(id)
 	c.Set("workspace_stream", req.Stream)
+	// Both JSON and SSE callers can wait for durable summary compensation.
+	// The request context bounds that wait; the server's shorter write deadline
+	// must not silently sever the connection before the result is written.
+	_ = httpClearWorkspaceDeadline(c)
 	if req.Stream {
-		_ = httpClearWorkspaceDeadline(c)
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("X-Accel-Buffering", "no")
