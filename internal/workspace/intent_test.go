@@ -20,6 +20,26 @@ func intentQuestionCandidate(context.Context, string, string) (IntentCandidate, 
 	return IntentCandidate{Intent: "question", Confidence: .99, Margin: .5}, nil
 }
 
+func TestWorkspaceIntentResolvesNamedAntecedentInsideCurrentQuestion(t *testing.T) {
+	router := DefaultIntentRouter()
+	router.Classify = intentQuestionCandidate
+	router.JSON = func(context.Context, string, any, any) error {
+		t.Fatal("self-contained reference must not require conversational history")
+		return nil
+	}
+	for _, query := range []string{"vLLM配置已经指定，它的并发选项是什么？", "批处理token上限影响显存，它对应哪个参数？"} {
+		route, err := router.Route(t.Context(), IntentInput{Query: query})
+		if err != nil || route.ContextMode != "independent" || route.Decision.Intent != "question" {
+			t.Fatalf("%s: %+v %v", query, route, err)
+		}
+	}
+	for _, query := range []string{"我想问一下，它的功耗呢", "7291和7285，它的功耗呢", "它的线程数呢"} {
+		if !NeedsContext(query) {
+			t.Fatal("ambiguous reference lost its context guard", query)
+		}
+	}
+}
+
 func TestWorkspaceIntentIndependentEnumerationDoesNotInheritModel(t *testing.T) {
 	router := DefaultIntentRouter()
 	router.Classify = intentQuestionCandidate

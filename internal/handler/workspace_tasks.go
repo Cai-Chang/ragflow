@@ -57,20 +57,34 @@ func (h *workspaceHandler) taskLoop() {
 }
 func (h *workspaceHandler) executeTask(task ws.Task) {
 	timeout := 90 * time.Second
-	if task.Kind == "evaluation" {
+	if task.Kind == "evaluation" || task.Kind == "summary" {
 		timeout = 25 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ctx = permission.WithIdentity(ctx, h.org, h.org)
 	go func() {
-		tick := time.NewTicker(20 * time.Second)
+		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+				if task.Kind == "summary" {
+					var row ws.SummaryRun
+					if dao.DB.Where("id = ?", task.Payload).First(&row).Error != nil || row.State == "cancelled" {
+						cancel()
+						return
+					}
+				}
+				if task.Kind == "evaluation" {
+					var row ws.EvaluationRun
+					if dao.DB.Where("id = ?", task.Payload).First(&row).Error != nil || row.State == "cancelled" {
+						cancel()
+						return
+					}
+				}
 				result := dao.DB.Model(&ws.Task{}).Where("id = ? AND state = ? AND lease_token = ?", task.ID, "running", task.LeaseToken).Update("lease_until", time.Now().UTC().Add(2*time.Minute))
 				if result.Error != nil || result.RowsAffected == 0 {
 					cancel()
@@ -84,6 +98,10 @@ func (h *workspaceHandler) executeTask(task ws.Task) {
 	var d ws.Document
 	if task.Kind == "evaluation" {
 		state, err = h.executeEvaluation(ctx, task)
+	} else if task.Kind == "summary" {
+		state, err = h.executeSummary(ctx, task)
+	} else if task.Kind == "orphan" {
+		err = h.cleanOrphan(ctx, task)
 	} else if err = dao.DB.WithContext(ctx).Where("id = ?", task.DocumentID).First(&d).Error; err == nil {
 		switch task.Kind {
 		case "purge":
@@ -152,6 +170,21 @@ func (h *workspaceHandler) executeTask(task ws.Task) {
 			err = errors.New("未知治理任务类型")
 		}
 	}
+
+	if task.Kind == "summary" {
+		var row ws.SummaryRun
+		if dao.DB.Where("id = ?", task.Payload).First(&row).Error == nil && row.State == "cancelled" {
+			state = "cancelled"
+			err = nil
+		}
+	}
+	if task.Kind == "evaluation" {
+		var row ws.EvaluationRun
+		if dao.DB.Where("id = ?", task.Payload).First(&row).Error == nil && row.State == "cancelled" {
+			state = "cancelled"
+			err = nil
+		}
+	}
 	now := time.Now().UTC()
 	updates := map[string]any{"state": state, "last_error": "", "payload": task.Payload, "updated_at": now, "lease_token": "", "lease_until": now, "available_at": now.Add(5 * time.Second)}
 	if err != nil {
@@ -168,6 +201,9 @@ func (h *workspaceHandler) executeTask(task ws.Task) {
 		result := tx.Model(&ws.Task{}).Where("id = ? AND state = ? AND lease_token = ?", task.ID, "running", task.LeaseToken).Updates(updates)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
+		}
+		if task.Kind == "summary" && updates["state"] == "dead" {
+			return tx.Model(&ws.SummaryRun{}).Where("id = ? AND state <> ?", task.Payload, "cancelled").Updates(map[string]any{"state": "failed", "progress": "多次失败，可从总结任务恢复", "updated_at": now}).Error
 		}
 		if task.Kind == "evaluation" && updates["state"] == "dead" {
 			return tx.Model(&ws.EvaluationRun{}).Where("id = ? AND state <> ?", task.Payload, "cancelled").Updates(map[string]any{"state": "failed", "last_error": "执行多次失败，请查看任务治理并重试", "updated_at": now}).Error

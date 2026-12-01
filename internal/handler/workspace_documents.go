@@ -417,8 +417,15 @@ func (h *workspaceHandler) upload(c *gin.Context) {
 	if workspaceFail(c, h.db(c).Where("id = ? AND tenant_id = ?", kbID, h.org).First(&nativeKB).Error) {
 		return
 	}
-	created, failures := h.doc.documentService.UploadLocalDocuments(h.ownerContext(c), &nativeKB, []*multipart.FileHeader{file}, "", nil)
+	now := time.Now().UTC()
+	intent := ws.UploadIntent{ID: common.GenerateToken(), OrgID: h.org, LibraryID: kbID, Filename: file.Filename, State: "uploading", LeaseUntil: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
+	intent.Prefix = "eka-upload-" + intent.ID
+	if workspaceFail(c, h.db(c).Create(&intent).Error) {
+		return
+	}
+	created, failures := h.doc.documentService.UploadLocalDocuments(h.ownerContext(c), &nativeKB, []*multipart.FileHeader{file}, intent.Prefix, nil)
 	if len(failures) > 0 || len(created) != 1 {
+		_ = h.db(c).Model(&intent).Update("state", "failed").Error
 		workspaceError(c, 400, "文件存储失败，请检查服务日志")
 		return
 	}
@@ -429,6 +436,11 @@ func (h *workspaceHandler) upload(c *gin.Context) {
 	}
 	version := ws.Version{ID: id, DocumentID: d.ID, Filename: file.Filename, CreatedAt: time.Now().UTC()}
 	err = h.db(c).Transaction(func(tx *gorm.DB) error {
+		var guard ws.UploadIntent
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND state = ?", intent.ID, "uploading").First(&guard).Error; err != nil {
+			return err
+		}
+
 		if newDocument {
 			if err := tx.Create(&d).Error; err != nil {
 				return err
@@ -446,9 +458,13 @@ func (h *workspaceHandler) upload(c *gin.Context) {
 			return err
 		}
 		task := h.newTask("ingest", d, version, "")
-		return tx.Create(&task).Error
+		if err := tx.Create(&task).Error; err != nil {
+			return err
+		}
+		return tx.Model(&guard).Updates(map[string]any{"state": "committed", "native_id": id, "updated_at": time.Now().UTC()}).Error
 	})
 	if err != nil {
+		_ = h.db(c).Model(&intent).Update("state", "failed").Error
 		_ = h.doc.documentService.DeleteDocument(h.ownerContext(c), id)
 		workspaceFail(c, err)
 		return

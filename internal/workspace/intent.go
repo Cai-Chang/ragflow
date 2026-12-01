@@ -124,6 +124,22 @@ func EnumerationQuery(query string) bool {
 // NeedsContext deliberately leaves self-contained questions independent.
 // In particular, a category-wide enumeration must not inherit a single model ID.
 func NeedsContext(query string) bool {
+	// A named antecedent in the preceding clause can be resolved within the
+	// current question. Keep ambiguous pairs and explicit history references out.
+	if !strings.Contains(query, "刚才") && !strings.Contains(query, "前面") && !strings.Contains(query, "上述") {
+		for _, separator := range []string{"，它", ",它", "。它", "；它"} {
+			if index := strings.Index(query, separator); index > 0 {
+				names := regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.+-]{2,}|[0-9]{3,}`).FindAllString(query[:index], -1)
+				unique := map[string]bool{}
+				for _, name := range names {
+					unique[strings.ToLower(name)] = true
+				}
+				if len(unique) == 1 {
+					return false
+				}
+			}
+		}
+	}
 	for _, word := range []string{"它", "这款", "那款", "该型号", "该处理器", "这个型号", "那个型号", "上述", "前者", "后者", "第二个", "第一个", "刚才", "前面那个"} {
 		if strings.Contains(query, word) {
 			return true

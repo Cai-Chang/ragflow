@@ -692,3 +692,15 @@ summary:focus-visible {
     font-size: 43px;
   }
 }
+
+.summary-tasks {
+  margin: 12px 24px;
+  padding: 12px;
+  border: 1px solid #c9dedb;
+  border-radius: 10px;
+  background: #f1f8f6;
+}
+.summary-tasks p {
+  font-size: 13px;
+  color: #506b6b;
+}

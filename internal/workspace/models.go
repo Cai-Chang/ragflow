@@ -112,6 +112,7 @@ type Rule struct {
 func (Rule) TableName() string { return "eka_workspace_rule" }
 
 type Conversation struct {
+	Kind      string    `gorm:"size:24;default:chat" json:"kind"`
 	ID        string    `gorm:"primaryKey;size:32" json:"id"`
 	UserID    string    `gorm:"size:32;index" json:"-"`
 	Title     string    `gorm:"size:120" json:"title"`

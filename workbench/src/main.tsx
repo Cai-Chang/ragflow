@@ -1,3 +1,4 @@
+import { SummaryTasks } from "./SummaryTasks";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -486,6 +487,15 @@ function ChatPanel({
     <div className="chat-layout">
       {holder}
       <div className="chat-scroll">
+        <SummaryTasks
+          conversation={active}
+          onComplete={() => {
+            if (active)
+              void api<Turn[]>("/conversations/" + active + "/messages")
+                .then(setTurns)
+                .catch((err) => toast.error(failure(err)));
+          }}
+        />
         {!turns.length && (
           <div className="welcome">
             <div className="welcome-icon">

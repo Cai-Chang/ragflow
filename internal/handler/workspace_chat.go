@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"ragflow/internal/common"
 	model "ragflow/internal/entity/models"
 	"ragflow/internal/service"
@@ -40,7 +41,7 @@ func (h *workspaceHandler) conversations(c *gin.Context) {
 	u := h.actor(c)
 	if c.Request.Method == "GET" {
 		rows := []ws.Conversation{}
-		if workspaceFail(c, h.db(c).Where("user_id = ?", u.ID).Order("created_at DESC").Limit(100).Find(&rows).Error) {
+		if workspaceFail(c, h.db(c).Where("user_id = ? AND kind = ?", u.ID, "chat").Order("created_at DESC").Limit(100).Find(&rows).Error) {
 			return
 		}
 		c.JSON(200, rows)
@@ -49,6 +50,7 @@ func (h *workspaceHandler) conversations(c *gin.Context) {
 	if c.Request.Method == "POST" {
 		var req struct {
 			Title string `json:"title"`
+			Kind  string `json:"kind"`
 		}
 		if !bindWorkspace(c, &req) {
 			return
@@ -58,7 +60,14 @@ func (h *workspaceHandler) conversations(c *gin.Context) {
 			workspaceError(c, 400, "标题须为1至120字")
 			return
 		}
-		row := ws.Conversation{ID: common.GenerateToken(), UserID: u.ID, Title: req.Title, CreatedAt: time.Now().UTC()}
+		if req.Kind == "" {
+			req.Kind = "chat"
+		}
+		if req.Kind != "chat" && (req.Kind != "evaluation" || u.Role != "admin") {
+			workspaceError(c, 400, "会话类型不正确")
+			return
+		}
+		row := ws.Conversation{Kind: req.Kind, ID: common.GenerateToken(), UserID: u.ID, Title: req.Title, CreatedAt: time.Now().UTC()}
 		if workspaceFail(c, h.db(c).Create(&row).Error) {
 			return
 		}
@@ -88,6 +97,13 @@ func (h *workspaceHandler) conversations(c *gin.Context) {
 		return
 	}
 	err = h.db(c).Transaction(func(tx *gorm.DB) error {
+		var locked ws.Conversation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", conversation.ID, u.ID).First(&locked).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&ws.SummaryRun{}).Where("conversation_id = ? AND state IN ?", conversation.ID, []string{"queued", "running"}).Updates(map[string]any{"state": "cancelled", "progress": "会话已删除", "updated_at": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
 		var messages []ws.Message
 		if err := tx.Where("conversation_id = ?", conversation.ID).Find(&messages).Error; err != nil {
 			return err
@@ -546,6 +562,10 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 		_ = workspaceEvent(c, "status", gin.H{"text": "正在检索授权资料并核验答案"})
 	}
 	route, err := h.routeQuestion(c, req, targets)
+	if err == nil && route.Decision.Intent == "summarize" {
+		h.summaryChat(c, id, req, targets, route)
+		return
+	}
 	answer := ""
 	cites := []ws.Citation{}
 	if err == nil {
@@ -580,7 +600,13 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 	encodedValidation, _ := json.Marshal(validation)
 	encodedAnalysis, _ := json.Marshal(analysis)
 	row := ws.Message{ID: id, ConversationID: req.ConversationID, Question: req.Query, Answer: answer, Evidence: string(encoded), Routing: string(encodedRoute), Validation: string(encodedValidation), Analysis: string(encodedAnalysis), CreatedAt: time.Now().UTC()}
-	if err = h.db(c).Create(&row).Error; err != nil {
+	if err = h.db(c).Transaction(func(tx *gorm.DB) error {
+		var conversation ws.Conversation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", req.ConversationID, h.actor(c).ID).First(&conversation).Error; err != nil {
+			return err
+		}
+		return tx.Create(&row).Error
+	}); err != nil {
 		if req.Stream {
 			_ = workspaceEvent(c, "error", gin.H{"message": "保存回答失败"})
 		} else {
@@ -602,6 +628,18 @@ func (h *workspaceHandler) chat(c *gin.Context) {
 }
 func httpClearWorkspaceDeadline(c *gin.Context) error { clearResponseWriteDeadline(c); return nil }
 func (h *workspaceHandler) cancelRun(c *gin.Context) {
+	var summary ws.SummaryRun
+	if h.db(c).Where("id = ? AND org_id = ?", c.Param("run"), h.org).First(&summary).Error == nil {
+		if summary.UserID != h.actor(c).ID {
+			workspaceError(c, 403, ws.ErrDenied.Error())
+			return
+		}
+		if workspaceFail(c, h.db(c).Model(&summary).Where("state IN ?", []string{"queued", "running"}).Updates(map[string]any{"state": "cancelled", "progress": "用户已取消，可恢复已完成批次", "updated_at": time.Now().UTC()}).Error) {
+			return
+		}
+		h.audit(c, h.actor(c), "summary.cancel", summary.ID)
+	}
+
 	if value, ok := h.runs.Load(c.Param("run")); ok {
 		run := value.(workspaceRun)
 		if run.UserID != h.actor(c).ID {

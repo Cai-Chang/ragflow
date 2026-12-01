@@ -6,7 +6,6 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
-	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/service"
@@ -16,21 +15,25 @@ import (
 )
 
 type workspaceCase struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	KBID       string   `json:"kb_id"`
-	DocumentID string   `json:"document_id"`
-	Query      string   `json:"query"`
-	Expected   []string `json:"expected_chunks"`
-	Reference  string   `json:"reference"`
-	Revision   int      `json:"revision"`
-	Targets    []string `json:"targets,omitempty"`
+	Scenario         workspaceEvalScenario `json:"scenario"`
+	AnnotationOrigin string                `json:"annotation_origin"`
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	KBID             string                `json:"kb_id"`
+	DocumentID       string                `json:"document_id"`
+	Query            string                `json:"query"`
+	Expected         []string              `json:"expected_chunks"`
+	Reference        string                `json:"reference"`
+	Revision         int                   `json:"revision"`
+	Targets          []string              `json:"targets,omitempty"`
 }
 
 func caseView(row ws.EvaluationCase) workspaceCase {
 	expected := []string{}
 	_ = json.Unmarshal([]byte(row.ExpectedChunks), &expected)
-	return workspaceCase{ID: row.ID, Name: row.Name, KBID: row.KBID, DocumentID: row.DocumentID, Query: row.Query, Expected: expected, Reference: row.Reference, Revision: row.Revision}
+	var scenario workspaceEvalScenario
+	_ = json.Unmarshal([]byte(row.Scenario), &scenario)
+	return workspaceCase{Scenario: scenario, AnnotationOrigin: row.AnnotationOrigin, ID: row.ID, Name: row.Name, KBID: row.KBID, DocumentID: row.DocumentID, Query: row.Query, Expected: expected, Reference: row.Reference, Revision: row.Revision}
 }
 
 type workspaceEvaluationSnapshot struct {
@@ -38,13 +41,15 @@ type workspaceEvaluationSnapshot struct {
 	GenerateAnswers bool            `json:"generate_answers"`
 }
 type workspaceEvaluationDetail struct {
-	CaseID       string   `json:"case_id"`
-	Reference    string   `json:"reference"`
-	CaseRevision int      `json:"case_revision"`
-	Name         string   `json:"name"`
-	Query        string   `json:"query"`
-	Expected     []string `json:"expected_chunks"`
-	Retrieved    []string `json:"retrieved"`
+	MessageID       string   `json:"message_id,omitempty"`
+	AutomaticPassed *bool    `json:"automatic_passed"`
+	CaseID          string   `json:"case_id"`
+	Reference       string   `json:"reference"`
+	CaseRevision    int      `json:"case_revision"`
+	Name            string   `json:"name"`
+	Query           string   `json:"query"`
+	Expected        []string `json:"expected_chunks"`
+	Retrieved       []string `json:"retrieved"`
 	ws.RankingMetrics
 	Error      string        `json:"error,omitempty"`
 	Answer     string        `json:"answer,omitempty"`
@@ -96,7 +101,10 @@ func (h *workspaceHandler) evaluationCases(c *gin.Context) {
 		workspaceError(c, 400, "评估题字段或长度不正确")
 		return
 	}
-	targets, err := h.targets(c, workspaceQuestion{KBID: req.KBID, DocumentID: req.DocumentID})
+	if workspaceFail(c, h.validateEvaluationScenario(c, req.Scenario)) {
+		return
+	}
+	targets, err := h.targets(c, workspaceQuestion{KBID: req.KBID, DocumentID: req.DocumentID, VersionIDs: req.Scenario.VersionIDs})
 	if workspaceFail(c, err) {
 		return
 	}
@@ -129,9 +137,17 @@ func (h *workspaceHandler) evaluationCases(c *gin.Context) {
 			expected = append(expected, id)
 		}
 	}
+	scenario, _ := json.Marshal(req.Scenario)
+	if req.AnnotationOrigin == "" {
+		req.AnnotationOrigin = "user_entered"
+	}
+	if req.AnnotationOrigin != "assistant_source_checked" && req.AnnotationOrigin != "user_entered" {
+		workspaceError(c, 400, "标注来源不正确")
+		return
+	}
 	data, _ := json.Marshal(expected)
 	now := time.Now().UTC()
-	row := ws.EvaluationCase{ID: current.ID, OrgID: h.org, Name: req.Name, KBID: req.KBID, DocumentID: req.DocumentID, Query: req.Query, Reference: req.Reference, ExpectedChunks: string(data), Revision: current.Revision + 1, CreatedAt: current.CreatedAt, UpdatedAt: now}
+	row := ws.EvaluationCase{Scenario: string(scenario), AnnotationOrigin: req.AnnotationOrigin, ID: current.ID, OrgID: h.org, Name: req.Name, KBID: req.KBID, DocumentID: req.DocumentID, Query: req.Query, Reference: req.Reference, ExpectedChunks: string(data), Revision: current.Revision + 1, CreatedAt: current.CreatedAt, UpdatedAt: now}
 	if row.ID == "" {
 		row.ID = common.GenerateToken()
 		row.CreatedAt = now
@@ -228,7 +244,7 @@ func (h *workspaceHandler) evaluationRuns(c *gin.Context) {
 	snapshot := workspaceEvaluationSnapshot{GenerateAnswers: req.GenerateAnswers}
 	for _, row := range rows {
 		value := caseView(row)
-		targets, err := h.targets(c, workspaceQuestion{KBID: row.KBID, DocumentID: row.DocumentID})
+		targets, err := h.targets(c, workspaceQuestion{KBID: row.KBID, DocumentID: row.DocumentID, VersionIDs: value.Scenario.VersionIDs})
 		if workspaceFail(c, err) {
 			return
 		}
@@ -269,6 +285,7 @@ func (h *workspaceHandler) evaluationRunView(c *gin.Context, run ws.EvaluationRu
 				details[i].Retrieved = nil
 				details[i].Expected = nil
 				details[i].Reference = "来源权限或状态已变化，当前不可查看"
+				details[i].MessageID = ""
 			}
 		}
 	}
@@ -342,41 +359,9 @@ func (h *workspaceHandler) executeEvaluation(ctx context.Context, task ws.Task) 
 		if dao.DB.Where("id = ? AND org_id = ? AND active = ? AND role = ?", run.ActorID, h.org, true, "admin").First(&actor).Error != nil {
 			return "", errors.New("评估发起人的管理权限已失效")
 		}
-		request, _ := http.NewRequestWithContext(ctx, "POST", "/workspace-evaluation", nil)
-		c := &gin.Context{Request: request}
-		c.Set("workspace_user", actor)
-		c.Set("workspace_configuration", cfg)
 		start := time.Now()
-		detail := workspaceEvaluationDetail{CaseID: value.ID, Reference: value.Reference, CaseRevision: value.Revision, Name: value.Name, Query: value.Query, Expected: value.Expected, Targets: value.Targets, Retrieved: []string{}}
-		targets, err := h.frozenTargets(c, value.Targets)
-		if err == nil {
-			var cites []ws.Citation
-			cites, err = h.retrieve(c, value.Query, targets)
-			if err == nil {
-				for _, cite := range cites {
-					detail.Retrieved = append(detail.Retrieved, cite.ChunkID)
-				}
-			}
-		}
-		detail.RankingMetrics = ws.ScoreRanking(value.Expected, detail.Retrieved, cfg.TopK)
-		if err == nil && snapshot.GenerateAnswers {
-			req := workspaceQuestion{Query: value.Query, KBID: value.KBID, DocumentID: value.DocumentID}
-			// Independent evaluation cases never inherit conversation context.
-			route, routeErr := h.routeQuestion(c, req, targets)
-			err = routeErr
-			if err == nil {
-				detail.Answer, detail.Citations, err = h.generate(c, req, targets, route)
-				if err == nil && !h.evidenceAllowed(c, detail.Citations) {
-					err = ws.ErrDenied
-				}
-			}
-		}
-		if _, permissionErr := h.frozenTargets(c, value.Targets); permissionErr != nil {
-			err = permissionErr
-			detail.Answer = ""
-			detail.Retrieved = []string{}
-			detail.RankingMetrics = ws.ScoreRanking(value.Expected, nil, cfg.TopK)
-		}
+		detail, err := h.runEvaluationScenario(ctx, actor, run.ID, value, cfg, snapshot.GenerateAnswers)
+
 		if err != nil {
 			detail.Error = "该题执行失败或来源已不可访问"
 			detail.Errors = 1
@@ -440,6 +425,9 @@ func (h *workspaceHandler) answerReviews(c *gin.Context) {
 	}
 	if c.Query("unreviewed") == "1" {
 		query = query.Where("NOT EXISTS (SELECT 1 FROM eka_workspace_answer_review r WHERE r.message_id = m.id)")
+	}
+	if id := c.Query("message_id"); id != "" {
+		query = query.Where("m.id = ?", id)
 	}
 	if text := c.Query("q"); text != "" {
 		query = query.Where("m.question LIKE ?", "%"+text+"%")

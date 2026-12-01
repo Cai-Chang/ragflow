@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Popconfirm, Select, Space, Table, Tag, message } from "antd";
+import { OperationsPanel } from "./OperationsPanel";
 import { api, json } from "./api";
 
 type Task = {
@@ -71,6 +72,7 @@ export function TaskGovernance() {
         showIcon
         message="删除后立即撤销检索、下载和历史引用访问。保留期内可恢复；开始清理后不可恢复。清理与入库任务持久化保存，失败自动退避重试，也可手动重试。"
       />
+      <OperationsPanel />
       <h3>文档回收站</h3>
       <Table
         rowKey="id"
@@ -145,9 +147,13 @@ export function TaskGovernance() {
             render: (_, row: Task) =>
               row.kind === "purge"
                 ? "文档清理"
-                : row.kind === "evaluation"
-                  ? "评估运行"
-                  : "文档入库",
+                : row.kind === "orphan"
+                  ? "孤儿清理"
+                  : row.kind === "summary"
+                    ? "全文总结"
+                    : row.kind === "evaluation"
+                      ? "评估运行"
+                      : "文档入库",
           },
           { title: "文档ID", dataIndex: "document_id", ellipsis: true },
           { title: "版本ID", dataIndex: "version_id", ellipsis: true },

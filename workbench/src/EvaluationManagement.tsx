@@ -18,6 +18,14 @@ import {
 import { api, json } from "./api";
 
 type Case = {
+  annotation_origin?: string;
+  scenario?: {
+    history?: string[];
+    version_ids?: string[];
+    test_user_id?: string;
+    expected_denial?: boolean;
+    terms?: string[];
+  };
   id: string;
   name: string;
   query: string;
@@ -37,6 +45,8 @@ type Metrics = {
   errors: number;
 };
 type Detail = {
+  message_id?: string;
+  automatic_passed?: boolean;
   reference: string;
   case_revision: number;
   case_id: string;
@@ -204,6 +214,13 @@ export function EvaluationManagement() {
                     { title: "名称", dataIndex: "name" },
                     { title: "问题", dataIndex: "query", ellipsis: true },
                     { title: "题目版本", dataIndex: "revision" },
+                    {
+                      title: "标注来源",
+                      render: (_, row: Case) =>
+                        row.annotation_origin === "assistant_source_checked"
+                          ? "原文核对草稿·待人工确认"
+                          : "用户填写",
+                    },
                     { title: "标记相关切片", render: (_, row: Case) => row.expected_chunks.length },
                     {
                       title: "操作",
@@ -275,6 +292,18 @@ export function EvaluationManagement() {
                           >
                             查看逐题结果
                           </Button>
+                          {["cancelled", "failed"].includes(row.state) && (
+                            <Button
+                              size="small"
+                              onClick={() =>
+                                api(`/admin/evaluation-runs/${row.id}/resume`, json("POST"))
+                                  .then(loadRuns)
+                                  .catch(fail)
+                              }
+                            >
+                              恢复评估
+                            </Button>
+                          )}
                           {["queued", "running"].includes(row.state) && (
                             <Button
                               size="small"
@@ -450,6 +479,31 @@ export function EvaluationManagement() {
           >
             <Select mode="tags" tokenSeparators={[",", "，", "\n"]} />
           </Form.Item>
+          <details>
+            <summary>多轮、比较与权限场景</summary>
+            <Form.Item
+              name={["scenario", "history"]}
+              label="前置历史问题（按顺序，每项一轮）"
+              extra="执行时会真实生成历史回答，因此多轮题即使只评估检索也会调用模型。"
+            >
+              <Select mode="tags" tokenSeparators={["\n"]} />
+            </Form.Item>
+            <Form.Item name={["scenario", "version_ids"]} label="版本比较的两个版本ID">
+              <Select mode="tags" tokenSeparators={[",", "，", "\n"]} />
+            </Form.Item>
+            <Form.Item name={["scenario", "test_user_id"]} label="测试员工ID（可选）">
+              <Input maxLength={32} />
+            </Form.Item>
+            <Form.Item name={["scenario", "expected_denial"]} valuePropName="checked">
+              <Checkbox>预期该员工被权限拒绝</Checkbox>
+            </Form.Item>
+            <Form.Item name={["scenario", "terms"]} label="自动词项检查（不代替人工评分）">
+              <Select mode="tags" tokenSeparators={["\n"]} />
+            </Form.Item>
+          </details>
+          <Form.Item name="annotation_origin" hidden>
+            <Input />
+          </Form.Item>
           <Form.Item name="reference" label="参考答案 / 人工评分依据">
             <Input.TextArea rows={4} maxLength={10000} />
           </Form.Item>
@@ -484,6 +538,21 @@ export function EvaluationManagement() {
                       问题：{row.query}（题目版本 {row.case_revision}）
                     </p>
                     <p>参考答案：{row.reference || "未填写"}</p>
+                    {row.message_id && (
+                      <Button
+                        onClick={() =>
+                          api<{ items: Candidate[] }>(
+                            `/admin/answer-reviews?message_id=${row.message_id}`,
+                          )
+                            .then((r) => {
+                              if (r.items[0]) setReviewing(r.items[0]);
+                            })
+                            .catch(fail)
+                        }
+                      >
+                        核对并人工复核此回答
+                      </Button>
+                    )}
                     <p>标记相关：{row.expected_chunks.join("，") || "无"}</p>
                     <p>实际召回：{row.retrieved.join("，")}</p>
                     <pre style={{ whiteSpace: "pre-wrap" }}>{row.answer || row.error}</pre>
@@ -495,6 +564,15 @@ export function EvaluationManagement() {
                 { title: "Recall", render: (_, row: Detail) => percent(row.recall) },
                 { title: "MRR", dataIndex: "mrr" },
                 { title: "NDCG", dataIndex: "ndcg" },
+                {
+                  title: "自动检查",
+                  render: (_, row: Detail) =>
+                    row.automatic_passed === undefined || row.automatic_passed === null
+                      ? "未执行"
+                      : row.automatic_passed
+                        ? "通过"
+                        : "待核对",
+                },
                 { title: "错误", dataIndex: "error" },
               ]}
             />

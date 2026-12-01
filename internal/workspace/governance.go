@@ -63,17 +63,19 @@ func (c Configuration) Validate() error {
 }
 
 type EvaluationCase struct {
-	ID             string    `gorm:"primaryKey;size:32" json:"id"`
-	OrgID          string    `gorm:"size:32;index" json:"-"`
-	Name           string    `gorm:"size:120" json:"name"`
-	KBID           string    `gorm:"size:32;index" json:"kb_id"`
-	DocumentID     string    `gorm:"size:32" json:"document_id"`
-	Query          string    `gorm:"type:text" json:"query"`
-	ExpectedChunks string    `gorm:"type:longtext" json:"-"`
-	Reference      string    `gorm:"type:text" json:"reference"`
-	Revision       int       `json:"revision"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Scenario         string    `gorm:"type:longtext" json:"-"`
+	AnnotationOrigin string    `gorm:"size:40" json:"annotation_origin"`
+	ID               string    `gorm:"primaryKey;size:32" json:"id"`
+	OrgID            string    `gorm:"size:32;index" json:"-"`
+	Name             string    `gorm:"size:120" json:"name"`
+	KBID             string    `gorm:"size:32;index" json:"kb_id"`
+	DocumentID       string    `gorm:"size:32" json:"document_id"`
+	Query            string    `gorm:"type:text" json:"query"`
+	ExpectedChunks   string    `gorm:"type:longtext" json:"-"`
+	Reference        string    `gorm:"type:text" json:"reference"`
+	Revision         int       `json:"revision"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func (EvaluationCase) TableName() string { return "eka_workspace_evaluation_case" }
@@ -118,5 +120,5 @@ type AnalysisMemo struct {
 
 func (AnalysisMemo) TableName() string { return "eka_workspace_analysis_memo" }
 func GovernanceModels() []any {
-	return []any{&Task{}, &Configuration{}, &EvaluationCase{}, &EvaluationRun{}, &AnswerReview{}, &AnalysisMemo{}}
+	return []any{&Task{}, &Configuration{}, &EvaluationCase{}, &EvaluationRun{}, &AnswerReview{}, &AnalysisMemo{}, &UploadIntent{}, &TaskAlert{}, &SummaryRun{}}
 }
