@@ -3,9 +3,44 @@ package workspace
 import (
 	"fmt"
 	"golang.org/x/net/html"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var tableQueryNumbers = regexp.MustCompile(`[0-9]{3,}`)
+
+// A question explicitly scoped to table values must not substitute a general
+// prose statement for the rows identifying all requested models.
+func TableScopedSources(query string, sources []Citation) []Citation {
+	if !strings.Contains(query, "表内") && !strings.Contains(query, "表中") && !strings.Contains(query, "表里") {
+		return sources
+	}
+	numbers := tableQueryNumbers.FindAllString(query, -1)
+	if len(numbers) == 0 {
+		return sources
+	}
+	matched := []Citation{}
+	for _, source := range sources {
+		if !strings.Contains(strings.ToLower(source.Content), "<table") {
+			continue
+		}
+		all := true
+		for _, number := range numbers {
+			if !strings.Contains(source.Content, number) {
+				all = false
+				break
+			}
+		}
+		if all {
+			matched = append(matched, source)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return sources
+}
 
 // TableCoordinates presents original cells with their spans; it never invents
 // a value for an empty or merged cell. Original HTML remains authoritative.

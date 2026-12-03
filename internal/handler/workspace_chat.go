@@ -473,6 +473,7 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 		}
 	}
 	var evidence strings.Builder
+	cites = ws.TableScopedSources(req.Query, cites)
 	for i, cite := range cites {
 		fmt.Fprintf(&evidence, "\n[%d] %s v%d\n%s\n", i+1, cite.Filename, cite.VersionNo, cite.Content)
 		if grid := ws.TableCoordinates(cite.Content); grid != "" {

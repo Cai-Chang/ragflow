@@ -27,3 +27,17 @@ func TestTableCoordinatesPreservesMergedCells(t *testing.T) {
 		}
 	}
 }
+
+func TestTableScopedSourcesKeepsRequestedRows(t *testing.T) {
+	s := []Citation{{Content: "所有产品一般支持8通道"}, {Content: "<table>A111:2 B222:2</table>"}, {Content: "<table>A111:8</table>"}}
+	got := TableScopedSources("A111与B222表内数值是多少？", s)
+	if len(got) != 1 || got[0].Content != s[1].Content {
+		t.Fatal(got)
+	}
+	if len(TableScopedSources("A111与C333表内数值是多少？", s)) != len(s) {
+		t.Fatal("missing table must retain retrieval evidence")
+	}
+	if len(TableScopedSources("请比较A111与B222", s)) != len(s) {
+		t.Fatal("unscoped query must retain evidence")
+	}
+}
