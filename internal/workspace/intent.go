@@ -124,6 +124,9 @@ func EnumerationQuery(query string) bool {
 // NeedsContext deliberately leaves self-contained questions independent.
 // In particular, a category-wide enumeration must not inherit a single model ID.
 func NeedsContext(query string) bool {
+	if ExplicitTableLookup(query) {
+		return false
+	}
 	// A named antecedent in the preceding clause can be resolved within the
 	// current question. Keep ambiguous pairs and explicit history references out.
 	if !strings.Contains(query, "刚才") && !strings.Contains(query, "前面") && !strings.Contains(query, "上述") {
@@ -165,6 +168,16 @@ func NeedsContext(query string) bool {
 		return true
 	}
 	return false
+}
+
+// Ordinals identify cells inside a named table, rather than prior chat turns.
+func ExplicitTableLookup(query string) bool {
+	for _, word := range []string{"刚才", "上一轮", "前面那个", "上述", "它", "这款", "那款", "前者", "后者"} {
+		if strings.Contains(query, word) {
+			return false
+		}
+	}
+	return strings.Contains(query, "表") && (strings.Contains(query, "行") || strings.Contains(query, "列") || strings.Contains(query, "单元格") || strings.Contains(query, "类别"))
 }
 func MultipleTasks(query string) bool {
 	for _, word := range []string{"顺便", "同时", "另外再", "然后再"} {
@@ -220,6 +233,10 @@ func (r IntentRouter) Route(ctx context.Context, input IntentInput) (Routing, er
 		return out, nil
 	}
 	start := time.Now()
+	if !input.CompareSelected && ExplicitTableLookup(query) {
+		step("rewrite_query", "explicit_table_lookup", start, IntentCandidate{})
+		return finish(IntentDecision{Intent: "question", Confidence: 1}, "rules")
+	}
 	if directIntent(query) == "" && !input.CompareSelected && NeedsContext(query) {
 		out.ContextMode = "followup"
 		if len(input.History) == 0 {

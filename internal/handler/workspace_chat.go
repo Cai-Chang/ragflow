@@ -466,6 +466,9 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	var evidence strings.Builder
 	for i, cite := range cites {
 		fmt.Fprintf(&evidence, "\n[%d] %s v%d\n%s\n", i+1, cite.Filename, cite.VersionNo, cite.Content)
+		if grid := ws.TableCoordinates(cite.Content); grid != "" {
+			fmt.Fprintf(&evidence, "同一来源的表格坐标（不新增事实）：\n%s\n", grid)
+		}
 	}
 	if evidence.Len() > 120000 {
 		return "", nil, errors.New("证据超过模型分析范围，请缩小资料范围")
@@ -479,6 +482,7 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	}
 
 	messages = append(messages, model.Message{Role: "system", Content: "表格逐行核对型号、列名、数值及单位。不得把相邻型号的参数串列。原文未标单位时保留原文说明，不补造单位。总结时分清原文事实、建议及未提供的信息。"})
+	messages = append(messages, model.Message{Role: "system", Content: "精确字段问题只回答所问字段，避免追加无关参数或跨章节扩写。表格中的版本号、型号和列位置都是文档内容，不代表要比较两个文档版本。按问题指定的表、行、列和顺序定位；合并单元格按跨行跨列范围读取。问题指定表内值时以该表的具体行列为依据，不用其他概述覆盖该值。"})
 	messages = append(messages, model.Message{Role: "user", Content: req.Query})
 	chat, err := h.chatModel(c)
 	if err != nil {
