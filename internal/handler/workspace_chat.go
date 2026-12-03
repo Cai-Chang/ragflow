@@ -463,6 +463,15 @@ func (h *workspaceHandler) generate(c *gin.Context, req workspaceQuestion, targe
 	if len(cites) == 0 {
 		return workspaceNoEvidence, []ws.Citation{}, nil
 	}
+	// Cell-position questions need the actual table, not only prose defining a
+	// matching label. Expand only an explicitly selected authorized document.
+	if req.DocumentID != "" && ws.ExplicitTableLookup(req.Query) &&
+		(strings.Contains(req.Query, "单元格") || strings.Contains(req.Query, "表头") || strings.Contains(req.Query, "对应第一行")) {
+		cites, partial, err = h.analysisEvidence(c, targets)
+		if err != nil {
+			return "", nil, err
+		}
+	}
 	var evidence strings.Builder
 	for i, cite := range cites {
 		fmt.Fprintf(&evidence, "\n[%d] %s v%d\n%s\n", i+1, cite.Filename, cite.VersionNo, cite.Content)

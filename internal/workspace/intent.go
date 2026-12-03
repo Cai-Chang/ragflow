@@ -172,6 +172,11 @@ func NeedsContext(query string) bool {
 
 // Ordinals identify cells inside a named table, rather than prior chat turns.
 func ExplicitTableLookup(query string) bool {
+	for _, word := range []string{"总结", "概括", "归纳", "汇总"} {
+		if strings.Contains(query, word) {
+			return false
+		}
+	}
 	for _, word := range []string{"刚才", "上一轮", "前面那个", "上述", "它", "这款", "那款", "前者", "后者"} {
 		if strings.Contains(query, word) {
 			return false
